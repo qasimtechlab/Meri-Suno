@@ -464,25 +464,28 @@ class MainActivity : ComponentActivity() {
         Thread {
             try {
                 val spokenText = textToSpeak.take(1800)
-                val parts = JSONArray().put(
-                    JSONObject().put(
-                        "text",
-                        "Speak this Urdu text clearly and naturally in a warm, easy-to-understand voice. Read only the text, do not add anything:\n$spokenText"
-                    )
-                )
+                val textPart = JSONObject()
+                    .put("type", "text")
+                    .put("text", spokenText)
+                    .put("annotations", JSONArray().put(
+                        JSONObject()
+                            .put("type", "speech_metadata")
+                            .put("style", "Speak this Urdu text clearly, naturally, warmly and at a moderate pace. Read the exact text without adding words.")
+                    ))
+                val inputTurn = JSONObject()
+                    .put("type", "user_input")
+                    .put("content", JSONArray().put(textPart))
                 val body = JSONObject()
-                    .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
-                    .put("generationConfig", JSONObject()
-                        .put("responseModalities", JSONArray().put("AUDIO"))
-                        .put("speechConfig", JSONObject().put("voiceConfig",
-                            JSONObject().put("prebuiltVoiceConfig",
-                                JSONObject().put("voiceName", "Kore")
-                            )
-                        ))
-                    )
+                    .put("model", "gemini-3.8-flash-tts")
+                    .put("input", JSONArray().put(inputTurn))
+                    .put("response_format", JSONObject().put("type", "audio"))
+                    .put("generation_config", JSONObject().put(
+                        "speech_config",
+                        JSONArray().put(JSONObject().put("voice", "Kore"))
+                    ))
 
                 val request = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent")
+                    .url("https://generativelanguage.googleapis.com/v1beta/interactions")
                     .addHeader("x-goog-api-key", key)
                     .addHeader("Content-Type", "application/json")
                     .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -497,21 +500,29 @@ class MainActivity : ComponentActivity() {
                         throw Exception(message?.takeIf { it.isNotBlank() }
                             ?: "Gemini Voice error (${response.code})")
                     }
-                    val partsOut = JSONObject(raw)
-                        .optJSONArray("candidates")?.optJSONObject(0)
-                        ?.optJSONObject("content")?.optJSONArray("parts")
-                        ?: throw Exception("Gemini voice audio nahi mila.")
+
+                    val steps = JSONObject(raw).optJSONArray("steps")
+                        ?: throw Exception("Gemini ke jawab mein audio steps nahi mile.")
                     var audioBase64: String? = null
-                    for (i in 0 until partsOut.length()) {
-                        val inline = partsOut.optJSONObject(i)?.optJSONObject("inlineData")
-                        val data = inline?.optString("data")
-                        if (!data.isNullOrBlank()) {
-                            audioBase64 = data
-                            break
+                    for (stepIndex in 0 until steps.length()) {
+                        val step = steps.optJSONObject(stepIndex) ?: continue
+                        if (step.optString("type") != "model_output") continue
+                        val content = step.optJSONArray("content") ?: continue
+                        for (contentIndex in 0 until content.length()) {
+                            val item = content.optJSONObject(contentIndex) ?: continue
+                            if (item.optString("type") == "audio") {
+                                val data = item.optString("data")
+                                if (data.isNotBlank()) {
+                                    audioBase64 = data
+                                    break
+                                }
+                            }
                         }
+                        if (!audioBase64.isNullOrBlank()) break
                     }
+
                     val audioBytes = Base64.decode(
-                        audioBase64 ?: throw Exception("Gemini voice audio khali hai."),
+                        audioBase64 ?: throw Exception("Gemini ne audio generate nahi ki. Dobara koshish karein."),
                         Base64.DEFAULT
                     )
                     val audioFile = File(cacheDir, "meri-suno-voice.wav")
