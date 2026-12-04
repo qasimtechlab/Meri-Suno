@@ -28,9 +28,14 @@ jobs:
           gradle-version: "8.13"
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --no-daemon
+        id: build
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle :app:assembleDebug --no-daemon --stacktrace --info 2>&1 | tee build-output.log
 
       - name: Upload APK as workflow artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: meri-suno-debug-apk
@@ -38,7 +43,17 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Save build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: meri-suno-build-diagnostics
+          path: build-output.log
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Publish test APK release
+        if: success()
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-${{ github.run_number }}
